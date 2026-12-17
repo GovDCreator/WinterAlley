@@ -1,0 +1,83 @@
+cmake_minimum_required(VERSION 3.16)
+project(WinterAlley LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+include(FetchContent)
+find_package(OpenGL REQUIRED)
+find_package(Threads REQUIRED)
+# Use a vendored header, or obtain a pinned release on first configure.
+set(MINIAUDIO_DIR "${CMAKE_SOURCE_DIR}/third_party/miniaudio")
+if(NOT EXISTS "${MINIAUDIO_DIR}/miniaudio.h")
+  file(DOWNLOAD "https://raw.githubusercontent.com/mackron/miniaudio/0.11.23/miniaudio.h"
+       "${MINIAUDIO_DIR}/miniaudio.h.part" STATUS MINIAUDIO_STATUS TLS_VERIFY ON TIMEOUT 90)
+  list(GET MINIAUDIO_STATUS 0 MINIAUDIO_CODE)
+  if(NOT MINIAUDIO_CODE EQUAL 0)
+    file(REMOVE "${MINIAUDIO_DIR}/miniaudio.h.part")
+    message(FATAL_ERROR "miniaudio download failed: ${MINIAUDIO_STATUS}. Download miniaudio.h from https://miniaud.io into ${MINIAUDIO_DIR} and retry.")
+  endif()
+  file(RENAME "${MINIAUDIO_DIR}/miniaudio.h.part" "${MINIAUDIO_DIR}/miniaudio.h")
+endif()
+
+# ---------------------------------------------------------------- GLFW
+find_package(glfw3 3.3 QUIET)
+if(NOT glfw3_FOUND)
+  message(STATUS "GLFW not found on system - fetching it")
+  set(GLFW_BUILD_DOCS     OFF CACHE BOOL "" FORCE)
+  set(GLFW_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+  set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(glfw GIT_REPOSITORY https://github.com/glfw/glfw.git GIT_TAG 3.4)
+  FetchContent_MakeAvailable(glfw)
+endif()
+
+# ---------------------------------------------------------------- GLM
+find_package(glm QUIET)
+if(NOT glm_FOUND)
+  message(STATUS "GLM not found on system - fetching it")
+  FetchContent_Declare(glm GIT_REPOSITORY https://github.com/g-truc/glm.git GIT_TAG 1.0.1)
+  FetchContent_MakeAvailable(glm)
+endif()
+
+# ---------------------------------------------------------------- GLAD (OpenGL 3.3 core)
+# Preferred: pre-generated files from https://glad.dav1d.de  (Language C/C++, gl 3.3, Core, Generate a loader)
+# Put them in third_party/glad/{include,src}. See third_party/glad/README.txt
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/glad/src/glad.c")
+  add_library(glad STATIC third_party/glad/src/glad.c)
+  target_include_directories(glad PUBLIC third_party/glad/include)
+else()
+  message(STATUS "No pre-generated GLAD found - generating glad v0.1.x at configure time (needs Python 3)")
+  set(GLAD_PROFILE   "core"    CACHE STRING "" FORCE)
+  set(GLAD_API       "gl=3.3"  CACHE STRING "" FORCE)
+  set(GLAD_GENERATOR "c"       CACHE STRING "" FORCE)
+  FetchContent_Declare(glad GIT_REPOSITORY https://github.com/Dav1dde/glad.git GIT_TAG v0.1.36)
+  # glad 0.1.x declares an old cmake_minimum_required that CMake 4+ rejects without this
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+  FetchContent_MakeAvailable(glad)
+  if(TARGET glad)
+    target_include_directories(glad PUBLIC "${glad_BINARY_DIR}/include")
+  endif()
+endif()
+
+# ---------------------------------------------------------------- Executable
+file(GLOB_RECURSE WA_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.cpp")
+add_executable(WinterAlley ${WA_SOURCES})
+target_include_directories(WinterAlley PRIVATE "${CMAKE_SOURCE_DIR}/src" "${MINIAUDIO_DIR}")
+target_compile_definitions(WinterAlley PRIVATE ASSET_DIR="${CMAKE_SOURCE_DIR}/assets")
+target_link_libraries(WinterAlley PRIVATE glad glfw glm::glm OpenGL::GL Threads::Threads ${CMAKE_DL_LIBS})
+if(UNIX)
+  target_link_libraries(WinterAlley PRIVATE m)
+endif()
+
+if(MSVC)
+  target_compile_options(WinterAlley PRIVATE /W3)
+  set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT WinterAlley)
+else()
+  target_compile_options(WinterAlley PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
